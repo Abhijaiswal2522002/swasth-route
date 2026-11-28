@@ -1,6 +1,7 @@
 import express from 'express';
 import axios from 'axios';
 import { verifyToken } from '../middleware/auth.js';
+import { convertInrToUsd, getUsdToInrRate } from '../services/currencyService.js';
 
 const router = express.Router();
 
@@ -55,8 +56,8 @@ router.post('/paypal/create-order', verifyToken, async (req, res) => {
     const accessToken = await getPayPalAccessToken();
 
     // PayPal does not support INR natively for checkout in many configurations.
-    // Convert INR to USD (approx exchange rate 1 USD = 83 INR)
-    const amountInUSD = (Number(amount) / 83).toFixed(2);
+    // Convert INR to USD dynamically using live cached exchange rates
+    const { amountInUSD, exchangeRate } = await convertInrToUsd(amount);
 
     const response = await axios.post(
       `${apiUrl}/v2/checkout/orders`,
@@ -68,7 +69,7 @@ router.post('/paypal/create-order', verifyToken, async (req, res) => {
               currency_code: 'USD',
               value: amountInUSD,
             },
-            description: 'SwasthRoute Medicine Delivery Payment',
+            description: `SwasthRoute Medicine Delivery Payment (1 USD = ₹${exchangeRate})`,
           },
         ],
       },
@@ -83,6 +84,8 @@ router.post('/paypal/create-order', verifyToken, async (req, res) => {
     res.json({
       id: response.data.id,
       status: response.data.status,
+      amountInUSD,
+      exchangeRate,
       simulated: false,
     });
   } catch (error) {
@@ -131,6 +134,21 @@ router.post('/paypal/capture-order', verifyToken, async (req, res) => {
   } catch (error) {
     console.error('[PayPal Capture Order Error]:', error.response?.data || error.message);
     res.status(500).json({ error: error.response?.data?.message || error.message });
+  }
+});
+
+// Get live exchange rate (USD to INR)
+router.get('/exchange-rate', async (req, res) => {
+  try {
+    const rate = await getUsdToInrRate();
+    res.json({
+      base: 'USD',
+      target: 'INR',
+      rate,
+      timestamp: new Date(),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
   }
 });
 

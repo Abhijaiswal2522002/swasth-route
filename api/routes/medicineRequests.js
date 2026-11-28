@@ -65,44 +65,44 @@ router.get('/user', verifyToken, async (req, res) => {
     }
 });
 
-// Get nearby pending requests (Pharmacy)
-router.get('/nearby', verifyPharmacy, async (req, res) => {
-  try {
-    const lat = parseFloat(req.query.lat);
-    const lng = parseFloat(req.query.lng);
-    const radius = parseFloat(req.query.radius || '25'); // Increased default to 25km
+  // Get nearby pending requests (Pharmacy)
+  router.get('/nearby', verifyPharmacy, async (req, res) => {
+    try {
+      const lat = parseFloat(req.query.lat);
+      const lng = parseFloat(req.query.lng);
+      const radius = parseFloat(req.query.radius || '25'); // Increased default to 25km
 
-    if (isNaN(lat) || isNaN(lng)) {
-      return res.status(400).json({ error: 'Valid Latitude and Longitude are required' });
+      if (isNaN(lat) || isNaN(lng)) {
+        return res.status(400).json({ error: 'Valid Latitude and Longitude are required' });
+      }
+
+      // Rough bounding box for nearby requests (approx 1 degree lat = 111km)
+      const latDelta = radius / 111;
+      const lngDelta = radius / (111 * Math.cos(lat * (Math.PI / 180)));
+
+      const requests = await MedicineRequest.find({
+        status: 'Pending',
+        'deliveryAddress.latitude': { $gte: lat - latDelta, $lte: lat + latDelta },
+        'deliveryAddress.longitude': { $gte: lng - lngDelta, $lte: lng + lngDelta }
+      }).populate('userId', 'name');
+
+      // Filter by actual distance
+      const filteredRequests = requests.filter(req => {
+          const dLat = (req.deliveryAddress.latitude - lat) * (Math.PI / 180);
+          const dLng = (req.deliveryAddress.longitude - lng) * (Math.PI / 180);
+          const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                    Math.cos(lat * (Math.PI / 180)) * Math.cos(req.deliveryAddress.latitude * (Math.PI / 180)) *
+                    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+          const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+          const distance = 6371 * c; // Earth radius in km
+          return distance <= radius;
+      });
+
+      res.json(filteredRequests);
+    } catch (error) {
+      res.status(500).json({ error: error.message });
     }
-
-    // Rough bounding box for nearby requests (approx 1 degree lat = 111km)
-    const latDelta = radius / 111;
-    const lngDelta = radius / (111 * Math.cos(lat * (Math.PI / 180)));
-
-    const requests = await MedicineRequest.find({
-      status: 'Pending',
-      'deliveryAddress.latitude': { $gte: lat - latDelta, $lte: lat + latDelta },
-      'deliveryAddress.longitude': { $gte: lng - lngDelta, $lte: lng + lngDelta }
-    }).populate('userId', 'name');
-
-    // Filter by actual distance
-    const filteredRequests = requests.filter(req => {
-        const dLat = (req.deliveryAddress.latitude - lat) * (Math.PI / 180);
-        const dLng = (req.deliveryAddress.longitude - lng) * (Math.PI / 180);
-        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                  Math.cos(lat * (Math.PI / 180)) * Math.cos(req.deliveryAddress.latitude * (Math.PI / 180)) *
-                  Math.sin(dLng / 2) * Math.sin(dLng / 2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        const distance = 6371 * c; // Earth radius in km
-        return distance <= radius;
-    });
-
-    res.json(filteredRequests);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
+  });
 
 // Pharmacy makes an offer
 router.post('/:id/offer', verifyPharmacy, async (req, res) => {
